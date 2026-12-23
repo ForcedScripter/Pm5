@@ -189,3 +189,21 @@ def test_ai_does_not_trade_its_training_windows():
     d = data([book(WS + 100, .5), book(WS + 105, .5)])
     result = simulate(d, ["ai_strat"], {"ai_strat": defaults("ai_strat")}, RISK, predictor=("walk-forward", Predictor()))
     assert not result["trades"] and not result["counts"].get("signals")
+
+
+def test_paired_stress_matches_two_independent_replays():
+    from app.backtesting.service import replay_scenarios
+
+    d = data([book(WS + t, .50) for t in [100, 105, 110]])
+    p = {"strategies": ["custom_btc"], "stress_test": True}
+    progress = []
+    result = replay_scenarios(d, p, P(), RISK, None, progress.append)
+    base = simulate(d, ["custom_btc"], P(), RISK, 200, 2, 0)
+    stressed = simulate(d, ["custom_btc"], P(), RISK, 200, 7, .01)
+    assert result["overall"] == base["overall"]
+    assert result["stress"]["overall"]["net_pnl"] == stressed["overall"]["net_pnl"]
+    assert result["stress"]["overall"]["net_pnl"] < base["overall"]["net_pnl"]
+    assert "equity_curve" not in result["stress"]["overall"]
+    assert result["stress"]["later"] == stressed["split"]["out_of_sample"]
+    assert progress == sorted(progress)
+    assert replay_scenarios(d, {"strategies": ["custom_btc"]}, P(), RISK, None, progress.append) == base

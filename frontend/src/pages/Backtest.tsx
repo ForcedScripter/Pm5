@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Chips, NumberField, Segmented } from "@/components/ui/form";
 import { Badge, Empty, Panel, PanelHeader } from "@/components/ui/panel";
 import { cn, fmtCents, fmtUsd, tone } from "@/lib/utils";
+import { ReviewPanel } from "./ReviewPanel";
 import { Api } from "@/services/api";
 import type { BacktestResults, Metrics } from "@/types/api";
 
@@ -61,12 +62,13 @@ function RunForm({ onStarted }: { onStarted: (id: string) => void }) {
   const [bankroll, setBankroll] = useState<number | null>(200);
   const [latency, setLatency] = useState<number | null>(2);
   const [slip, setSlip] = useState<number | null>(0);
+  const [stress, setStress] = useState(false);
   const [riskMode, setRiskMode] = useState<"mine" | "edge">("mine");
   // "edge": lift only the PORTFOLIO caps so each strategy is judged on its own signals;
   // per-trade sizing, book gates, fees and latency rules still apply
   const EDGE_RISK = { max_daily_exposure_usd: 1e9, max_daily_loss_usd: 1e9, max_open_positions: 50, max_drawdown_pct: 100, loss_cooldown_s: 0 };
   const run = useMutation({
-    mutationFn: () => Api.runBacktest({ strategies, days, fidelity, bankroll, latency_s: latency, extra_slippage: slip,
+    mutationFn: () => Api.runBacktest({ strategies, days, fidelity, bankroll, latency_s: latency, extra_slippage: slip, stress_test: stress,
       risk: riskMode === "edge" ? EDGE_RISK : {}, name: undefined }),
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["backtests"] }); onStarted(r.id); },
   });
@@ -83,6 +85,10 @@ function RunForm({ onStarted }: { onStarted: (id: string) => void }) {
           <NumberField label="Latency" hint="A decision at t executes at the first book at or after t + latency (never at t)." suffix="s" step={1} value={latency} onChange={setLatency} />
           <NumberField label="Extra slippage" hint="Added to every fill price on top of the book's ask/bid." step={0.005} value={slip} onChange={setSlip} />
         </div>
+        <label className="flex items-start gap-2 text-xs text-tx-mid">
+          <input type="checkbox" checked={stress} onChange={(e) => setStress(e.target.checked)} />
+          Compare with 5s more latency and 1¢ more slippage on the same books. Runs twice.
+        </label>
         <Segmented value={riskMode} onChange={setRiskMode} options={[{ value: "mine", label: "My risk limits", sub: "what the bot would do" }, { value: "edge", label: "Strategy edge", sub: "no portfolio caps" }]} />
         <Segmented value={fidelity} onChange={setFidelity} options={[{ value: "recorded", label: "Recorded", sub: "real books · trustworthy" }, { value: "auto", label: "Mixed", sub: "adds backfill · biased" }, { value: "backfill", label: "Backfill", sub: "biased · exploratory" }]} />
         {run.error && <p className="text-sm text-down" role="alert">{run.error.message}</p>}
@@ -144,6 +150,11 @@ function Results({ r, bankroll }: { r: BacktestResults; bankroll: number }) {
           {r.warnings.map((w) => <p key={w} className="flex gap-2"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{w}</p>)}
         </div>
       )}
+      {r.stress && <div>
+        <div className="panel-title mb-2">Execution stress test</div>
+        <p className="mb-2 text-xs text-tx-mid">Stressed fills use {r.stress.latency_s}s latency and {fmtCents(r.stress.extra_slippage)} extra slippage. Different orders can fill in each replay.</p>
+        <MetricTable rows={[["Base", o], ["Stressed", r.stress.overall]]} />
+      </div>}
       {!o.trades ? <Empty>No trades in this period with these settings.</Empty> : (<>
         <div className="grid grid-cols-2 gap-2.5 md:grid-cols-5">
           {tile("Net P&L", fmtUsd(o.net_pnl, true), `${pct(o.total_return)} of bankroll · after fees`, tone(o.net_pnl))}
@@ -224,7 +235,10 @@ export default function Backtest() {
               d.status !== "done" || !d.results ? (
                 <div className="py-10"><div className="mx-auto h-2 max-w-md rounded-full bg-surf-3"><div className="h-full rounded-full bg-amber transition-all" style={{ width: `${Math.max(3, d.progress * 100)}%` }} /></div>
                   <p className="mt-3 text-center text-[12px] text-tx-low">Replaying {pct(d.progress, 0)}…</p></div>
-              ) : <Results r={d.results} bankroll={Number(d.params.bankroll ?? 200)} />}
+              ) : <>
+                {d.review && <ReviewPanel key={d.id} id={d.id} review={d.review} />}
+                <Results r={d.results} bankroll={Number(d.params.bankroll ?? 200)} />
+              </>}
           </Panel>
         )}
       </div>

@@ -11,6 +11,9 @@ encrypted, and the console is reachable only from that machine.
 
 ## Replay audit
 
+[Run paired stress tests and optional AI review](docs/paper-review.md). Local checks work without a key.
+The reviewer can prioritize a check on a completed simulation. It cannot place trades.
+
 [Read the paper-only benchmark and reproduce it](docs/replay-audit.md). The December 23 review
 found no stable profit across the tested periods. The offline runner needs no wallet, API keys,
 Postgres or running server. Existing installations should run the database migration before

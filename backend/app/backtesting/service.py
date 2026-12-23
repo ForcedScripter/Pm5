@@ -98,6 +98,23 @@ async def walk_forward_model(db, start: int, split: int, kind: str = "logreg"):
     return ("walk-forward", model), f"AI Strat trained walk-forward on {rounds} rounds before the split"
 
 
+def replay_scenarios(data, p, params, risk, predictor, progress_fn):
+    """Each simulation starts with fresh cash and limits, sharing the inputs and fitted model."""
+    latency, slip = float(p.get("latency_s", 2)), float(p.get("extra_slippage", 0))
+    args = (data, p["strategies"], params, risk, float(p.get("bankroll", 200)))
+    if not p.get("stress_test"):
+        return simulate(*args, latency, slip, predictor, progress_fn)
+    base = simulate(*args, latency, slip, predictor, lambda f: progress_fn(f / 2))
+    delay, adverse = latency + 5, slip + .01
+    stressed = simulate(*args, delay, adverse, predictor, lambda f: progress_fn((1 + f) / 2))
+    base["stress"] = {
+        "latency_s": delay, "extra_slippage": adverse,
+        "overall": {k: v for k, v in stressed["overall"].items() if k != "equity_curve"},
+        "later": (stressed.get("split") or {}).get("out_of_sample"),
+    }
+    return base
+
+
 async def run(bt_id: uuid.UUID) -> None:
     _running.add(bt_id)
     try:
@@ -119,9 +136,7 @@ async def run(bt_id: uuid.UUID) -> None:
             if "ai_strat" in p["strategies"]:
                 predictor, note = await walk_forward_model(db, start, split, p.get("ai_kind", "logreg"))
         key = str(bt_id)
-        res = await asyncio.to_thread(simulate, data, p["strategies"], params, risk, float(p.get("bankroll", 200)),
-                                      float(p.get("latency_s", 2)), float(p.get("extra_slippage", 0)), predictor,
-                                      lambda f: _progress(key, f))
+        res = await asyncio.to_thread(replay_scenarios, data, p, params, risk, predictor, lambda f: _progress(key, f))
         if data and any(r.fidelity == "backfill" for r in data.rounds):
             async with sessions()() as db:
                 res["backfill_bias"] = await backfill_bias(db)

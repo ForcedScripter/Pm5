@@ -1,5 +1,5 @@
 import { useAuth } from "@/stores/auth";
-import type { BackfillProgress, BacktestDetail, BacktestSummary, Coverage, AiModels, EngineStatus, HealthOut, LogEntry, OrderRow, Portfolio, PositionRow, Readiness, SettingsOut, SignalRow, Strategy, StrategyStats, TradeRow, TrainResult, WalletOut } from "@/types/api";
+import type { BackfillProgress, BacktestDetail, BacktestSummary, ReviewGoal, ReviewResponse, Coverage, AiModels, EngineStatus, HealthOut, LogEntry, OrderRow, Portfolio, PositionRow, Readiness, SettingsOut, SignalRow, Strategy, StrategyStats, TradeRow, TrainResult, WalletOut } from "@/types/api";
 
 export class ApiError extends Error {
   status: number;
@@ -77,6 +77,8 @@ export const Api = {
   },
   backtests: () => api<BacktestSummary[]>("/api/backtests"),
   backtest: (id: string) => api<BacktestDetail>(`/api/backtests/${id}`),
+  reviewBacktest: (id: string, goal: ReviewGoal) =>
+    api<ReviewResponse>(`/api/backtests/${id}/review`, { method: "POST", json: { goal } }),
   runBacktest: (b: Record<string, unknown>) => api<BacktestSummary>("/api/backtests", { method: "POST", json: b }),
   deleteBacktest: (id: string) => api<{ ok: boolean }>(`/api/backtests/${id}`, { method: "DELETE" }),
   coverage: () => api<Coverage>("/api/data/coverage"),

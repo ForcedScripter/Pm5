@@ -82,6 +82,7 @@ def compute(trades: list[dict], bankroll: float) -> dict:
         "sharpe_per_trade": (mean / sd) if sd > 0 else None,
         "sharpe_daily_annualized": dsharpe,
         "trades_per_day": n / span_days, "span_days": span_days,
+        "active_utc_days": len(daily), "net_without_best_day": sum(pnls) - max(daily.values()),
         "fees": sum(t.get("fees", 0.0) for t in trades), "deployed": deployed,
         "equity_curve": [{"t": t["closed_at"], "equity": round(e, 4)} for t, e in zip(trades, curve)],
     }

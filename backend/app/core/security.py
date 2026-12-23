@@ -68,6 +68,10 @@ def read_token(token: str) -> str | None:
 
 
 def redact(text: str) -> str:
-    """Strip anything that looks like a 32-byte hex secret from log text."""
+    """Strip the configured review token, bearer credentials and 32-byte hex secrets."""
     import re
+    token = get_settings().pm5_review_api_key.get_secret_value().strip()
+    if token:
+        text = text.replace(token, "[REDACTED]")
+    text = re.sub(r"(?i)\bBearer\s+[a-z0-9._~+/-]+=*", "Bearer [REDACTED]", text)
     return re.sub(r"(0x)?[0-9a-fA-F]{64}", "[REDACTED]", text)

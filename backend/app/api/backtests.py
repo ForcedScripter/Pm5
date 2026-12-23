@@ -4,8 +4,9 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import uuid
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import current_user, sensitive_limit
 from app.backtesting import metrics as M
 from app.backtesting import service as svc
-from app.backtesting import worker
+from app.backtesting import review, worker
 from app.database.session import get_db
 from app.models import Backtest, Trade, User, UserSettings
 from app.strategies.catalog import CATALOG
@@ -33,6 +34,7 @@ class BacktestIn(BaseModel):
     bankroll: float = Field(200, gt=0)
     latency_s: float = Field(2, ge=0, le=60)
     extra_slippage: float = Field(0, ge=0, le=0.1)
+    stress_test: bool = False
     ai_kind: str = Field("logreg", pattern="^(logreg|gbm)$")
     overrides: dict = Field(default_factory=dict)
     risk: dict = Field(default_factory=dict)
@@ -46,6 +48,8 @@ class BacktestIn(BaseModel):
             raise ValueError("duplicate strategies")
         if self.fidelity == "backfill" and "odds_scalper" in self.strategies:
             raise ValueError("Odds Scalper requires recorded books")
+        if self.stress_test and (self.latency_s > 55 or self.extra_slippage > .09):
+            raise ValueError("paired replay needs latency <=55s and slippage <=0.09")
         if not self.days and not (self.start and self.end):
             self.days = 1
         return self
@@ -92,7 +96,25 @@ async def get_backtest(bt_id: uuid.UUID, user: User = Depends(current_user), db:
     b = await db.get(Backtest, bt_id)
     if not b or b.user_id != user.id:
         raise HTTPException(404, "backtest not found")
-    return _summary(b) | {"params": b.params, "results": b.results}
+    checks = review.local_review(b.results) if b.status == "done" and b.results else None
+    return _summary(b) | {"params": b.params, "results": b.results, "review": checks}
+
+
+class ReviewIn(BaseModel):
+    goal: Literal["robustness", "costs", "downside"]
+
+
+@router.post("/backtests/{bt_id}/review", dependencies=[Depends(sensitive_limit)])
+async def review_backtest(bt_id: uuid.UUID, body: ReviewIn, request: Request,
+                          user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    b = await db.get(Backtest, bt_id)
+    if not b or b.user_id != user.id:
+        raise HTTPException(404, "backtest not found")
+    if b.status != "done" or not b.results:
+        raise HTTPException(409, "a completed backtest is required")
+    results = b.results
+    await db.rollback()  # release the connection before waiting on an external request
+    return await review.prioritize(results, body.goal, request.app.state.redis)
 
 
 @router.delete("/backtests/{bt_id}")

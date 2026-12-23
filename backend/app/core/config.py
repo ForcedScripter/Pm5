@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -32,6 +32,11 @@ class Settings(BaseSettings):
 
     # Trading safety. Live orders need BOTH this env flag AND the in-app live switch.
     allow_live_trading: bool = False
+
+    # Optional, manual backtest review only. Never read by a trading strategy.
+    pm5_review_api_key: SecretStr = SecretStr("")
+    pm5_review_model: str = ""
+    pm5_review_daily_limit: int = Field(5, ge=0, le=100)
 
     # Optional fallback wallet from env (used only if no wallet is saved in the app)
     private_key: str = ""

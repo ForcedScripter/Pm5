@@ -143,6 +143,7 @@ export interface Metrics {
 export interface BtTrade { pnl: number; cost: number; fees: number; opened_at: number; closed_at: number; strategy: string; asset: string;
   side: string; result: string; entry_price: number; avg_price: number | null; shares: number; fidelity: string; dca_stages: number }
 export interface BacktestResults {
+  stress?: { latency_s: number; extra_slippage: number; overall: Metrics; later: Metrics | null };
   overall: Metrics; by_strategy: Record<string, Metrics>; by_asset: Record<string, Metrics>; by_fidelity: Record<string, Metrics>;
   split: { split_at: number; in_sample: Metrics; out_of_sample: Metrics } | null; counts: Record<string, number>;
   skips: Record<string, number>; risk_blocks: Record<string, number>; rounds: { total: number; recorded?: number; backfill?: number; windows: number };
@@ -151,7 +152,13 @@ export interface BacktestResults {
 export interface BacktestSummary { id: string; name: string; status: "queued" | "running" | "done" | "failed"; created_at: string | null;
   finished_at: string | null; error: string | null; progress: number; period: [string, string]; strategies: string[];
   trades: number | null; net_pnl: number | null; win_rate: number | null; profit_factor: number | null }
-export interface BacktestDetail extends BacktestSummary { params: Record<string, unknown>; results: BacktestResults | null }
+export interface ReplayReview {
+  checks: { code: string; evidence: string; experiment: string }[];
+  available: boolean;
+}
+export type ReviewGoal = "robustness" | "costs" | "downside";
+export type ReviewResponse = { status: "ok"; priority: string } | { status: "disabled" | "limit" | "unavailable" };
+export interface BacktestDetail extends BacktestSummary { review?: ReplayReview | null; params: Record<string, unknown>; results: BacktestResults | null }
 export interface Coverage { settled_rounds: number; recorded_rounds: number; backfilled_rounds: number; first_round: string | null;
   last_round: string | null; spot_bars: { from: string | null; to: string | null; count: number } }
 export interface BackfillProgress { running?: boolean; stage?: string; done?: number; total?: number; counts?: Record<string, number>;
