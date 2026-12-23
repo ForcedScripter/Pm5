@@ -45,6 +45,9 @@ def test_clean_order_passes():
     (dict(o=oi(book_synced=False)), "stale_book"),
     (dict(o=oi(book_age_s=4)), "stale_book"),
     (dict(o=oi(ask=None)), "no_ask"),
+    (dict(o=oi(bid=0.51)), "crossed_book"),
+    (dict(o=oi(amount_usd=-5)), "invalid_amount"),
+    (dict(o=oi(limit_price=.4)), "invalid_price"),
     (dict(emergency=True), "emergency_stop"),
 ])
 def test_each_rule_blocks(kw, rule):

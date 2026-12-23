@@ -158,3 +158,19 @@ def test_chrono_split_without_a_test_part():
     ds = Dataset(np.zeros((10, 1)), np.zeros(10), ts, np.zeros(10), np.zeros(10), [str(t) for t in ts])
     tr, va, te = chrono_split(ds, (0.8, 0.2))            # used by walk-forward training: train + calibration only
     assert tr.sum() == 8 and va.sum() == 2 and te.sum() == 0
+
+
+def test_ai_decision_and_screening_use_market_fee():
+    from dataclasses import replace
+
+    p = defaults("ai_strat") | {"assets": ["btc"]}
+    v = _view(.57, .44)
+    ctx = Context(predictor=("v", FakeModel(.61)))
+    assert ai_strat(p, v, ctx)[0].status == "rejected"
+    v.assets["btc"] = replace(v.assets["btc"], fee_rate=.01)
+    decision, = ai_strat(p, v, ctx)
+    assert decision.status == "accepted"
+    ds = Dataset(np.zeros((1, 1)), np.ones(1), np.zeros(1), np.array([.57]), np.array([.44]), ["m"], {"m": (.01, 1)})
+    report = simulate(ds, np.ones(1, dtype=bool), np.array([.61]), .6, .03)
+    assert report["trades"] == 1
+    assert report["total_pnl_per_dollar"] == pytest.approx(1 / .57 - 1 - .01 * .43)

@@ -27,6 +27,14 @@ def pool() -> concurrent.futures.ProcessPoolExecutor:
     return _pool
 
 
+async def shutdown() -> None:
+    """Join the batch worker before the interpreter shuts down."""
+    global _pool
+    executor, _pool = _pool, None
+    if executor is not None:
+        await asyncio.to_thread(executor.shutdown, wait=True)
+
+
 def _redis():
     import redis
     return redis.Redis.from_url(get_settings().redis_url, decode_responses=True)

@@ -120,3 +120,9 @@ async def test_live_confirm_marks_failed_and_balance_cancel():
     assert f.status == "failed"
     assert await ex.balance() == pytest.approx(12.345678)
     assert await ex.cancel_all() == 2
+
+
+async def test_paper_refuses_crossed_books():
+    ex = PaperExecutor(Books(mkbook([(.50, 100)], [(.51, 100)])))
+    assert (await ex.buy("T", 5, .52, .05, 1)).status == "rejected"
+    assert (await ex.sell("T", 5, .49, .05, 1)).status == "rejected"

@@ -37,3 +37,8 @@ def test_all_wins_has_no_profit_factor_and_split_is_chronological():
 def test_breakdown_by_strategy():
     b = breakdown([T(1, strategy="x"), T(-1, strategy="y"), T(2, strategy="x", t=300)], "strategy", 100)
     assert b["x"]["trades"] == 2 and b["y"]["win_rate"] == 0
+
+
+def test_percentage_drawdown_is_independent_of_largest_dollar_drawdown():
+    assert max_drawdown([50, 200, 130], 100) == (70, 50)
+    assert compute([T(1, price=.4), T(2, price=.7)], 100)["breakeven_win_rate"] is None

@@ -106,3 +106,86 @@ def test_backfill_fills_at_signal_price_plus_adverse_slippage():
     res = simulate(HistData([r], {"btc": src(WS, 0.08, start_at=30)}, [], 0.005), ["custom_btc"], P(), RISK)
     (t,) = res["trades"]
     assert t["entry_price"] == pytest.approx(0.505 + BACKFILL_ADVERSE)   # never the collapsed 5c point a minute later
+
+
+def test_other_asset_cannot_fill_from_a_pre_latency_quote():
+    d = data([book(WS + 100, 0.50), book(WS + 105, 0.60)])
+    d.rounds.append(Round("r2", "eth", WS, "UP", "eu", "ed", 0.07, 1, "recorded", [book(WS + 102, 0.50)]))
+    result = simulate(d, ["custom_btc"], P(), RISK)
+    assert not result["trades"] and result["counts"]["missed_price_moved"] == 1
+
+
+def test_bar_close_cannot_generate_a_signal_during_its_open_second():
+    d = data([book(WS + 60.5, 0.50), book(WS + 65, 0.50)])
+    result = simulate(d, ["custom_btc"], P(), RISK)
+    assert not result["trades"] and result["counts"]["missed_latency"] == 1
+
+
+def test_pending_settlement_cannot_fund_the_next_round():
+    # Two identical entries with only enough cash for one. The first winner pays at WS+600.
+    d = data([book(WS + 100, 0.50), book(WS + 105, 0.50)])
+    d.rounds.append(Round("next", "btc", WS + 300, "UP", "U2", "D2", 0.07, 1, "recorded",
+                          [book(WS + 400, 0.50), book(WS + 405, 0.50)]))
+    ts = np.arange(WS - 3700, WS + 600)
+    d.sources["btc"] = ArraySource(ts, np.full(len(ts), 100.), np.full(len(ts), 100.1))
+    result = simulate(d, ["custom_btc"], P(), RISK, bankroll=6)
+    assert result["risk_blocks"]["insufficient_balance"] == 1
+    assert len(result["trades"]) == 1 and result["trades"][0]["closed_at"] == WS + 600
+
+
+def test_extra_slippage_may_not_cross_the_signal_limit():
+    d = data([book(WS + 100, 0.5), book(WS + 105, 0.52)])
+    assert not simulate(d, ["custom_btc"], P(), RISK, extra_slippage=0.01)["trades"]
+
+
+def test_price_improvement_does_not_trip_the_slippage_cap():
+    d = data([book(WS + 100, 0.5), book(WS + 105, 0.45)])
+    assert simulate(d, ["custom_btc"], P(), RISK)["trades"][0]["entry_price"] == 0.45
+
+
+def test_dca_and_exits_wait_for_execution_book():
+    d = data([book(WS + t, px) for t, px in [(100, .5), (105, .5), (115, .4), (120, .5), (125, .2), (130, .19)]])
+    result = simulate(d, ["custom_btc"], P(), RISK)
+    trade, = result["trades"]
+    assert result["counts"]["missed_price_moved"] == 1
+    assert trade["closed_at"] == WS + 130 and trade["result"] == "stopped"
+    assert trade["shares"] == 10
+
+
+def test_scalper_uses_own_ticks_fees_and_exit_latency_without_spot():
+    d = data([book(WS + t, px) + (100, 100) for t, px in [
+        (10, .31), (11, .28), (12, .29), (13, .29), (15, .29), (16, .25), (18, .25)]])
+    d.sources.clear()
+    key = "odds_scalper"
+    result = simulate(d, [key], {key: defaults(key)}, RISK)
+    trade, = result["trades"]
+    assert trade["opened_at"] == WS + 15 and trade["closed_at"] == WS + 18
+    assert trade["result"] == "sold"
+    sh = 5 / .29
+    assert trade["fees"] == pytest.approx(taker_fee(sh, .29) + taker_fee(sh, .24))
+    assert trade["pnl"] == pytest.approx(sh * .24 - 5 - trade["fees"])
+    assert result["overall"]["breakeven_win_rate"] is None
+    d.rounds[0].fidelity = "backfill"
+    assert not simulate(d, [key], {key: defaults(key)}, RISK)["trades"]
+
+
+def test_holdout_starts_on_whole_window_even_with_gaps():
+    from app.backtesting.engine import split_time
+    assert split_time([0, 300, 600, 900, 90000]) == 900
+    assert split_time([600]) == 900
+
+
+def test_thin_exit_cannot_sell_full_position_at_top():
+    d = data([book(WS + t, px) + (1, 1) for t, px in [(100, .5), (105, .5), (115, .2), (120, .2)]])
+    res = simulate(d, ["custom_btc"], P(), RISK)
+    assert res["counts"]["missed_exit"] == 1 and res["trades"][0]["result"] == "won"
+
+
+def test_ai_does_not_trade_its_training_windows():
+    class Predictor:
+        def predict(self, x):
+            return [.85]
+
+    d = data([book(WS + 100, .5), book(WS + 105, .5)])
+    result = simulate(d, ["ai_strat"], {"ai_strat": defaults("ai_strat")}, RISK, predictor=("walk-forward", Predictor()))
+    assert not result["trades"] and not result["counts"].get("signals")

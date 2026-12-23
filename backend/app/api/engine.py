@@ -46,7 +46,7 @@ async def start_bot(user: User = Depends(current_user), db: AsyncSession = Depen
         raise HTTPException(409, "no strategy is enabled; enable at least one in Settings → Strategy configuration")
     us.bot_running = True
     db.add(ExecutionLog(user_id=user.id, level="info", category="system",
-                        message=f"Bot started (paper) with: {', '.join(enabled)}"))
+                        message=f"Bot started ({'live' if us.live_trading_enabled else 'paper'}) with: {', '.join(enabled)}"))
     await db.commit()
     return {"ok": True, "bot_running": True, "mode": "live" if us.live_trading_enabled else "paper", "strategies": enabled}
 
@@ -99,7 +99,7 @@ async def list_signals(strategy: str | None = None, asset: str | None = None, st
     if status:
         q = q.where(Signal.status == status)
     if resolved is not None:
-        q = q.where(Signal.outcome.is_not(None) if resolved else Signal.outcome.is_(None))
+        q = q.where(Signal.won.is_not(None) if resolved else Signal.won.is_(None))
     if before:
         q = q.where(Signal.created_at < before)
     return [_sig_out(s, ws) for s, ws in (await db.execute(q)).all()]
@@ -113,12 +113,12 @@ async def strategy_signals(key: str, limit: int = 100, user: User = Depends(curr
 @router.get("/signals/stats")
 async def signal_stats(days: float = 30, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
     """Per strategy: how its accepted calls actually did once Polymarket settled them
-    (paper, at the ask seen at decision time, before fees), and why it skipped."""
+    (after fees, using realized exits for scalps), and why it skipped."""
     since = dt.datetime.now(dt.UTC) - dt.timedelta(days=days)
     acc = (await db.execute(text("""
-        select s.strategy_key, count(*) as n, count(s.outcome) as resolved, count(*) filter (where s.won) as wins,
+        select s.strategy_key, count(*) as n, count(s.won) as resolved, count(*) filter (where s.won) as wins,
                avg(s.token_price) as avg_price, avg(s.pnl_per_dollar) as avg_pnl, coalesce(sum(s.pnl_per_dollar), 0) as total_pnl,
-               avg(s.token_price + m.fee_rate * power(s.token_price * (1 - s.token_price), m.fee_exponent)) as breakeven
+               avg(s.token_price + m.fee_rate * power(s.token_price * (1 - s.token_price), m.fee_exponent)) filter (where s.won is not null) as breakeven
         from signals s join markets m on m.id = s.market_id
         where s.user_id = :u and s.status in ('accepted', 'executed') and s.created_at >= :s group by 1"""),
         {"u": user.id, "s": since})).all()
@@ -137,7 +137,7 @@ async def signal_stats(days: float = 30, user: User = Depends(current_user), db:
                  avg_pnl_per_dollar=float(r.avg_pnl) if r.avg_pnl is not None else None,
                  total_pnl_per_dollar=float(r.total_pnl),
                  # a binary bought at p as a taker breaks even at p + fee (Polymarket's taker fee)
-                 breakeven_hit_rate=float(r.breakeven) if r.breakeven is not None else None)
+                 breakeven_hit_rate=float(r.breakeven) if r.breakeven is not None and r.strategy_key != "odds_scalper" else None)
     for r in rej:
         out[r.strategy_key]["skips"].append({"code": r.code, "n": r.n, "resolved": r.resolved,
                                              "would_have_won": (r.would_win / r.resolved) if r.resolved else None})

@@ -10,7 +10,7 @@ import uuid
 import numpy as np
 from sqlalchemy import select
 
-from app.backtesting.engine import load, simulate
+from app.backtesting.engine import SETTLE_DELAY, load, simulate, split_time
 from app.backtesting.engine import warnings as bt_warnings
 from app.database.session import sessions
 from app.models import Backtest, Strategy, StrategyConfiguration, UserSettings
@@ -86,11 +86,13 @@ async def backfill_bias(db) -> dict:
 async def walk_forward_model(db, start: int, split: int, kind: str = "logreg"):
     """Fit AI Strat ONLY on rounds that ended before the out-of-sample split (plus up to 7 days of
     earlier history). The model never sees the period it is evaluated on out-of-sample."""
-    ds = await build_dataset(db, dt.datetime.fromtimestamp(start - 7 * 86400, dt.UTC), dt.datetime.fromtimestamp(split, dt.UTC))
+    ds = await build_dataset(db, dt.datetime.fromtimestamp(start - 7 * 86400, dt.UTC), dt.datetime.fromtimestamp(split - SETTLE_DELAY, dt.UTC))
     rounds = len(np.unique(ds.market_ts)) if len(ds.y) else 0
     if rounds < 40 or len(set(ds.y)) < 2:
         return None, f"AI Strat skipped: only {rounds} settled rounds before the split (need 40)"
     tr, va, _ = chrono_split(ds, (0.8, 0.2))
+    if len(set(ds.y[tr])) < 2:
+        return None, "AI Strat skipped: training partition has only one outcome"
     va = ~tr
     model = await asyncio.to_thread(lambda: Model(kind).fit(ds.X[tr], ds.y[tr], ds.X[va], ds.y[va]))
     return ("walk-forward", model), f"AI Strat trained walk-forward on {rounds} rounds before the split"
@@ -110,9 +112,9 @@ async def run(bt_id: uuid.UUID) -> None:
             params = await strategy_params(db, bt.user_id, p["strategies"], p.get("overrides") or {})
             data = await load(db, start, end, p.get("fidelity", "auto"))
             if not data.rounds:
-                raise ValueError("no settled rounds with price data in this period. Run a backfill first")
+                raise ValueError("no settled rounds with price data in this period. Collect recorded books or select a period with data")
             windows = sorted({r.ws for r in data.rounds})
-            split = int(windows[0] + (windows[-1] - windows[0]) * 0.7)
+            split = split_time(windows)
             predictor, note = None, None
             if "ai_strat" in p["strategies"]:
                 predictor, note = await walk_forward_model(db, start, split, p.get("ai_kind", "logreg"))
@@ -127,7 +129,7 @@ async def run(bt_id: uuid.UUID) -> None:
         if note:
             res["warnings"].insert(0, note)
             if predictor:
-                res["warnings"].append("AI Strat's in-sample segment overlaps its training data: judge it on out-of-sample only.")
+                res["warnings"].append("AI Strat trades only in the holdout. Training and calibration use earlier settled rounds.")
         res["params_used"] = {"strategies": params, "risk": risk}
         async with sessions()() as db:
             bt = await db.get(Backtest, bt_id)

@@ -153,6 +153,7 @@ class OrderManager:
     async def process_signals(self, db, us, mode, ex) -> None:
         cutoff = dt.datetime.now(dt.UTC) - dt.timedelta(seconds=SIGNAL_TTL_S)
         sigs = (await db.execute(select(Signal).where(Signal.user_id == us.user_id, Signal.status == "accepted",
+                                                      Signal.strategy_key != "odds_scalper",
                                                       Signal.created_at >= cutoff).order_by(Signal.created_at))).scalars().all()
         for sig in sigs:
             if sig.id in self._handled:
@@ -182,7 +183,8 @@ class OrderManager:
         summ = ob.summary() if ob else {}
         ask = summ.get("ask")
         amount = float(p["dca"]["stages"][0])
-        limit = round(min(0.99, (ask or 0) + p.get("slippage", 0.02)), 2)
+        reference = min(ask or 0, float(sig.token_price)) if sig.token_price is not None else (ask or 0)
+        limit = round(min(0.99, reference + p.get("slippage", 0.02)), 2)
         intent = OrderIntent("entry", str(m.id), sig.side, amount, ask, summ.get("bid"), limit, info.end - time.time(),
                              book_synced=bool(summ.get("synced")), book_age_s=summ.get("age_s"), spread=summ.get("spread"),
                              ask_depth=float(summ.get("ask_depth") or 0), fee_rate=float(m.fee_rate), fee_exponent=float(m.fee_exponent))
@@ -368,6 +370,12 @@ class OrderManager:
         fees = sum(float(o.fees) for o in orders)
         proceeds = payout + sum(float(o.filled_cost) for o in sells)
         pos.status, pos.closed_at = result, dt.datetime.now(dt.UTC)
+        if pos.strategy_key == "odds_scalper" and pos.signal_id and bought_cost > 0:
+            sig = await db.get(Signal, pos.signal_id)
+            if sig:
+                sig.won = float(pos.realized_pnl) > 0
+                sig.pnl_per_dollar = D(float(pos.realized_pnl) / bought_cost)
+                sig.resolved_at = pos.closed_at
         db.add(Trade(user_id=pos.user_id, position_id=pos.id, strategy_key=pos.strategy_key, asset=pos.asset, mode=pos.mode,
                      side=pos.side, entry_avg=D(bought_cost / bought_sh if bought_sh else 0), exit_price=D(exit_price),
                      shares=D(bought_sh), cost=D(bought_cost + sum(float(o.fees) for o in buys)), proceeds=D(proceeds),

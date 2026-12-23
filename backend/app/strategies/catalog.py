@@ -32,6 +32,8 @@ class DCAConfig(BaseModel):
 
     @model_validator(mode="after")
     def _check(self):
+        if not all(0 < x < float("inf") for x in self.stages):
+            raise ValueError("DCA amounts must be positive and finite")
         if self.mode == "off":
             self.stages = self.stages[:1]
         elif self.mode == "capped":

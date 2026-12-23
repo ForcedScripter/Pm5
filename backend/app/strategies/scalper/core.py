@@ -53,7 +53,7 @@ def entry_step(p: dict, tr: EntryTracker, k: Tick) -> tuple[str, str] | None:
         return None
     max_price = 1.0 / p["min_multiplier"]
     min_price = 1.0 / p["max_multiplier"]
-    if k.stale or k.ask is None:
+    if k.stale or k.ask is None or not 0 < k.ask < 1 or (k.bid is not None and k.bid >= k.ask):
         if tr.first_qualified_t is not None:
             return _skip(tr, "stale_data")
         return None
@@ -106,6 +106,8 @@ def breakeven_cents(ask: float, stake: float, min_profit: float, fee_rate: float
     sh = stake / ask
     cost = stake + taker_fee(sh, ask, fee_rate, fee_exp)
     lo, hi = ask, 0.99
+    if sh * hi - taker_fee(sh, hi, fee_rate, fee_exp) - cost < min_profit:
+        return float("inf")
     for _ in range(40):                                   # bisection on the exit price
         mid = (lo + hi) / 2
         net = sh * mid - taker_fee(sh, mid, fee_rate, fee_exp) - cost
@@ -132,6 +134,9 @@ class ExitTracker:
 
 def exit_step(p: dict, ex: ExitTracker, k: Tick) -> tuple[str, str] | None:
     """Returns ("exit", reason) when the position should be sold now, else None."""
+    if k.stale or (k.ask is not None and k.bid is not None and k.bid >= k.ask):
+        ex.armed_since = None
+        return None
     held = k.t - ex.entry_t
     if k.bid is None:
         return ("exit", "no bid: liquidity gone") if held >= p["max_hold_s"] else None

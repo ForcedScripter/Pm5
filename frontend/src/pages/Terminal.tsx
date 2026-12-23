@@ -3,7 +3,7 @@ import { motion } from "framer-motion";
 import { Activity, BookOpen, Bitcoin, Briefcase, Layers, LayoutGrid, LineChart } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { useNow } from "@/components/layout/Shell";
+import { useNow } from "@/hooks/useNow";
 import { Badge, Empty, Panel, PanelHeader, Stat } from "@/components/ui/panel";
 import { useOrderbook, type Book } from "@/hooks/useOrderbook";
 import { usePortfolioStream } from "@/hooks/usePortfolioStream";

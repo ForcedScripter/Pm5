@@ -43,6 +43,9 @@ class AssetView:
     down: Book | None
     closes: tuple[float, ...] = ()     # last ~300 one-second closes, oldest first
 
+    fee_rate: float = 0.07
+    fee_exp: float = 1.0
+
     def book(self, side: Side) -> Book | None:
         return self.up if side == "UP" else self.down
 
@@ -121,6 +124,8 @@ def gate_book(p: dict, book: Book | None, max_age_s: float = 2.5) -> tuple[str, 
         return "no_book", "no order book for this token"
     if not book.synced or (book.age_s is not None and book.age_s > max_age_s):
         return "book_stale", f"order book is stale ({book.age_s}s old)"
+    if book.bid is not None and book.bid >= book.ask:
+        return "crossed_book", "locked or crossed order book"
     if book.spread is not None and book.spread > p["max_spread"] + 1e-9:
         return "spread", f"spread {book.spread * 100:.1f}¢ > max {p['max_spread'] * 100:.1f}¢"
     if book.ask_depth < p["min_depth_usd"]:

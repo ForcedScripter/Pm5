@@ -10,6 +10,7 @@ import { Api } from "@/services/api";
 import type { BacktestResults, Metrics } from "@/types/api";
 
 const STRATS = [
+  { value: "odds_scalper", label: "Odds Scalper" },
   { value: "constellation", label: "Constellation" }, { value: "custom_btc", label: "Custom BTC" }, { value: "custom_eth", label: "Custom ETH" },
   { value: "pocket_aces", label: "Pocket Aces" }, { value: "mean_reversion", label: "Mean Reversion" }, { value: "ai_strat", label: "AI Strat" },
 ];
@@ -74,6 +75,7 @@ function RunForm({ onStarted }: { onStarted: (id: string) => void }) {
       <PanelHeader icon={<FlaskConical />} title="New backtest" />
       <div className="space-y-3.5 p-4">
         <Chips values={strategies} options={STRATS} onToggle={(v) => setStrategies((s) => (s.includes(v) ? s.filter((x) => x !== v) : [...s, v]))} />
+        {strategies.includes("odds_scalper") && <p className="text-xs text-amber-400">Odds Scalper needs recorded books. Sparse snapshots can miss fast reversals.</p>}
         <p className="text-[11px] text-tx-dim">Selected strategies share one bankroll and your risk limits, using their saved settings.</p>
         <div className="space-y-2">
           <NumberField label="Period (days back)" step={0.5} min={0.25} max={60} value={days} onChange={setDays} />
@@ -84,7 +86,7 @@ function RunForm({ onStarted }: { onStarted: (id: string) => void }) {
         <Segmented value={riskMode} onChange={setRiskMode} options={[{ value: "mine", label: "My risk limits", sub: "what the bot would do" }, { value: "edge", label: "Strategy edge", sub: "no portfolio caps" }]} />
         <Segmented value={fidelity} onChange={setFidelity} options={[{ value: "recorded", label: "Recorded", sub: "real books · trustworthy" }, { value: "auto", label: "Mixed", sub: "adds backfill · biased" }, { value: "backfill", label: "Backfill", sub: "biased · exploratory" }]} />
         {run.error && <p className="text-sm text-down" role="alert">{run.error.message}</p>}
-        <Button variant="gold" className="w-full" loading={run.isPending} disabled={!strategies.length} onClick={() => run.mutate()}><Play className="h-4 w-4" />Run backtest</Button>
+        <Button variant="gold" className="w-full" loading={run.isPending} disabled={!strategies.length || (fidelity === "backfill" && strategies.includes("odds_scalper"))} onClick={() => run.mutate()}><Play className="h-4 w-4" />Run backtest</Button>
       </div>
     </Panel>
   );
@@ -146,7 +148,7 @@ function Results({ r, bankroll }: { r: BacktestResults; bankroll: number }) {
         <div className="grid grid-cols-2 gap-2.5 md:grid-cols-5">
           {tile("Net P&L", fmtUsd(o.net_pnl, true), `${pct(o.total_return)} of bankroll · after fees`, tone(o.net_pnl))}
           {tile("Trades", String(o.trades), `${num(o.trades_per_day, 1)}/day over ${num(o.span_days, 1)} days`)}
-          {tile("Win rate", pct(o.win_rate), `break-even ${pct(o.breakeven_win_rate)}`, o.win_rate! >= (o.breakeven_win_rate ?? 0) ? "text-up" : "text-down")}
+          {tile("Win rate", pct(o.win_rate), `break-even ${pct(o.breakeven_win_rate)}`, o.breakeven_win_rate == null ? "text-tx-hi" : o.win_rate! >= o.breakeven_win_rate ? "text-up" : "text-down")}
           {tile("Profit factor", num(o.profit_factor), "gross win ÷ gross loss")}
           {tile("Max drawdown", fmtUsd(o.max_drawdown), `${num(o.max_drawdown_pct, 1)}% of peak`)}
           {tile("EV per trade", fmtUsd(o.expectancy, true), `avg win ${fmtUsd(o.avg_win)} · avg loss ${fmtUsd(o.avg_loss)}`, tone(o.expectancy))}

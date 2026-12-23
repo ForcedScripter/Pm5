@@ -2,7 +2,7 @@
 
 Samples: for every SETTLED round in the date range, at secs_in = 45, 60, …, 210 (the reference
 entry window), take
-  • features from 1s bars at or before that second (ArraySource, no look-ahead),
+  • features from 1s bars closed before the decision (ArraySource, no look-ahead),
   • the UP/DOWN asks from the latest book snapshot at or before that second (≤ 6s old),
   • label = 1 if the round settled UP.
 Splits are by round time (60% train / 20% validation / 20% test), so no round contributes to
@@ -44,6 +44,7 @@ class Dataset:
     up_ask: np.ndarray
     down_ask: np.ndarray
     market_ids: list[str]
+    fee_terms: dict[str, tuple[float, float]] | None = None
 
 
 BACKFILL_HALF_SPREAD = 0.005    # modeled half spread for backfilled rounds (median live spread is ~1¢)
@@ -54,7 +55,7 @@ async def build_dataset(db: AsyncSession, since: dt.datetime, until: dt.datetime
     ~8¢ too cheap for the spot-favoured side), so a model trained on them learns a staleness that
     does not exist in a live order book. Only recorded books are used to train and validate."""
     markets = (await db.execute(text("""
-        select id::text, asset, extract(epoch from window_start)::bigint as ws, winner
+        select id::text, asset, extract(epoch from window_start)::bigint as ws, winner, fee_rate, fee_exponent
         from markets where closed and winner is not null and window_start >= :a and window_end <= :b
         order by window_start"""), {"a": since, "b": until})).all()
     if not markets:
@@ -113,12 +114,13 @@ def _assemble(markets, srcs, by_market, backfilled=frozenset()) -> Dataset:
             if i < 0 or t - times[i] > max_age:
                 continue
             _, up, down = sn[i]
-            feats = {a: src.features(m.ws, t) for a, src in srcs.items()}
+            feats = {a: src.features(m.ws, t - 1) for a, src in srcs.items()}
             v = vector(m.asset, feats, up, down, k)
             if v is None or any(math.isnan(x) for x in v):
                 continue
             X.append(v); y.append(1 if m.winner == "UP" else 0); mts.append(m.ws); ua.append(up); da.append(down); mids.append(m.id)
-    return Dataset(np.array(X), np.array(y), np.array(mts), np.array(ua), np.array(da), mids)
+    fees = {m.id: (float(m.fee_rate), float(getattr(m, "fee_exponent", getattr(m, "fee_exp", 1)))) for m in markets}
+    return Dataset(np.array(X), np.array(y), np.array(mts), np.array(ua), np.array(da), mids, fees)
 
 
 def chrono_split(ds: Dataset, frac=(0.6, 0.2)) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -169,10 +171,11 @@ def simulate(ds: Dataset, mask, p_up, min_prob: float, min_edge: float) -> dict:
         pu = p_up[j]
         side_up = pu >= 0.5
         prob, ask = (pu, ds.up_ask[i]) if side_up else (1 - pu, ds.down_ask[i])
-        if 0 < ask < 1 and prob >= min_prob and prob - breakeven_hit_rate(ask) >= min_edge:
+        rate, exp = (ds.fee_terms or {}).get(mid, (0.07, 1))
+        if 0 < ask < 1 and prob >= min_prob and prob - breakeven_hit_rate(ask, rate, exp) >= min_edge:
             seen.add(mid)
             won = (ds.y[i] == 1) == side_up
-            trades.append(net_pnl_per_dollar(ask, won))          # after Polymarket taker fees
+            trades.append(net_pnl_per_dollar(ask, won, rate, exp))          # after Polymarket taker fees
     t = np.array(trades)
     return {"trades": int(len(t)), "hit_rate": float((t > 0).mean()) if len(t) else None,
             "avg_pnl_per_dollar": float(t.mean()) if len(t) else None, "total_pnl_per_dollar": float(t.sum()) if len(t) else 0.0}
@@ -259,13 +262,14 @@ async def train(db: AsyncSession, kind: str = "logreg", days: float = 3, min_rou
     row = MlModel(version=version, kind=kind, data_from=since, data_to=until, n_train=int(tr.sum()), n_val=int(va.sum()),
                   n_test=int(te.sum()), features=FEATURES, metrics=metrics, artifact=m.dumps(), is_active=False)
     db.add(row)
-    if beats:   # only a model with a demonstrated out-of-sample edge over market prices may trade
+    activate = beats and metrics["sim_test"]["total_pnl_per_dollar"] > 0
+    if activate:
         await db.execute(update(MlModel).where(MlModel.is_active).values(is_active=False))
         row.is_active = True
     await db.commit()
     log.info("trained %s: test logloss %.4f vs market %.4f (%s)", version, metrics["test"]["logloss"],
-             metrics["market_test"]["logloss"], "ACTIVATED" if beats else "not activated")
-    return {"ok": True, "version": version, "activated": beats, "metrics": metrics,
+             metrics["market_test"]["logloss"], "ACTIVATED" if activate else "not activated")
+    return {"ok": True, "version": version, "activated": activate, "metrics": metrics,
             "n": {"train": int(tr.sum()), "val": int(va.sum()), "test": int(te.sum())}}
 
 

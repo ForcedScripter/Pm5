@@ -7,13 +7,13 @@ The backtester replays stored history through **the same code the live bot runs*
 - the stop-loss and take-profit rules
 - Polymarket's taker-fee formula
 
-The only difference is where prices come from.
+Replay is an approximation. The [audit](replay-audit.md) lists the data, stress assumptions and results.
 
 ## Data: two fidelity tiers
 
 | Tier | Where it comes from | Book data | How it's simulated |
 |---|---|---|---|
-| **Recorded** | Collected by this server while running (Phase 4) | Real bid/ask/spread/depth every 5s | Evaluated every snapshot. A fill needs a book within 5s after the latency, at ≤ signal ask + slippage, with stake ≤ resting depth (FOK) |
+| **Recorded** | Collected by this server while running (Phase 4) | Real books every second through 120s, then every 5s | Evaluated every snapshot. A fill needs a book within 5s after the latency, at ≤ signal ask + slippage, with stake ≤ resting depth (FOK) |
 | **Backfilled** | Public history: Binance 1s klines, Gamma markets + winners, CLOB `/prices-history` | **One price per minute**, no spread or depth | Ask/bid = price ± half the median spread seen live (≥ 0.5¢). Fill at the **signal-time** price + **1¢ adverse slippage**. Depth isn't enforced |
 
 Settings → Backtest → **Backfill history** downloads up to 14 days. It's idempotent and resumes
@@ -41,17 +41,17 @@ The trustworthy dataset grows only while the backend runs: about 72 recorded rou
 
 ## No look-ahead
 
-- Features at time *t* use only 1s bars ≤ *t* (`ArraySource`, which is parity-tested against the live `BarBuffer`).
+- Features at time *t* use only 1s bars that have closed by *t*, since Binance labels each bar by its opening time (`ArraySource`, which is parity-tested against the live `BarBuffer`).
 - The book at *t* is the latest snapshot ≤ *t*.
-- A decision at *t* executes at the first book ≥ *t* + latency (default 2s), never at *t*. If the price ran past the limit, it's a **miss**, not a fill.
+- A recorded entry, DCA add or exit decided at *t* can execute on the first later book for the same market ≥ *t* + latency (default 2s), never at *t*. If the price ran past the limit, it's a **miss**, not a fill.
 - Streak reversal only sees rounds that had **settled** by *t* (round end + 5 minutes).
-- **AI Strat is walk-forward:** it's trained only on rounds *before* the out-of-sample split (plus up to 7 days of earlier history). Its in-sample numbers overlap its training data, which the results say.
+- **AI Strat is walk-forward:** it's trained only on rounds *before* the out-of-sample split (plus up to 7 days of earlier history). The training cutoff includes the modeled 5-minute settlement delay. During replay, AI trades only in the holdout, so fitting cannot consume its risk budget.
 
 ## Validation
 
-- **Chronological split:** the last 30% of the period is out-of-sample, reported side by side with in-sample. If a strategy only makes money in-sample, the report says so.
+- **Chronological split:** the last 30% of distinct trading windows is out-of-sample, reported side by side with in-sample. If a strategy only makes money in-sample, the report says so.
 - **Uncertainty:** win rates come with a 95% Wilson interval. Fewer than 100 trades triggers a warning.
-- **Fees:** the break-even win rate shown is fee-adjusted: p + 0.07·p·(1−p).
+- **Fees:** a single break-even hit rate is shown only for uniform entry thresholds with no managed exits or DCA. The taker fee uses each market's schedule.
 
 ## Risk modes
 
@@ -83,5 +83,8 @@ disconnect. Only one batch job runs at a time.
 ## Known limitations
 
 - Polymarket publishes no historical order books, so backfilled rounds can't model depth or the true spread. Only recorded rounds can. Leave the backend running to accumulate recorded history.
+- The replay holds cash until the modeled settlement time. Real settlement and redemption times vary.
+- The recorded simulator requires a full top-of-book fill. A real sale can fill partially. Older snapshots have aggregate ask depth only and no bid sizes. The report flags this approximation.
+- Odds Scalper uses recorded snapshots only. Live evaluation at 4 Hz sees moves the database sampler can miss.
 - Paper and backtest fills don't consume liquidity from the book; your own orders' market impact isn't modelled.
 - The resolution oracle (Chainlink 60s TWAP) isn't replayed. Winners come from Polymarket's settled outcome, which is the ground truth, but our signal reference is Binance's open, as it is live.

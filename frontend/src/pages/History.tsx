@@ -19,7 +19,7 @@ export default function History() {
   const trades = useQuery({ queryKey: ["trades", m, f], queryFn: () => Api.trades({ mode: m, ...f,
     from: f.from ? new Date(f.from).toISOString() : "", to: f.to ? new Date(f.to + "T23:59:59").toISOString() : "" }), refetchInterval: 15_000 });
   const orders = useQuery({ queryKey: ["orders", m], queryFn: () => Api.orders(m), refetchInterval: 10_000 });
-  const t = trades.data ?? [];
+  const t = useMemo(() => trades.data ?? [], [trades.data]);
   const sum = useMemo(() => {
     const wins = t.filter((x) => x.pnl > 0), losses = t.filter((x) => x.pnl < 0);
     const gw = wins.reduce((a, x) => a + x.pnl, 0), gl = -losses.reduce((a, x) => a + x.pnl, 0);

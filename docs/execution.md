@@ -16,13 +16,13 @@ streamed on `/ws/portfolio`. Blocks are stored in `risk_events`.
 - **Stale signals** older than 6s are not chased.
 - **Partial fills:** entries and DCA adds are FOK, all or nothing. Exits are FAK, and an unfilled remainder rides to settlement.
 
-## Fees (verified)
+## Fees
 
-Polymarket charges takers `shares × rate × (p × (1 − p))^exponent`. These 5-minute markets use
-rate 0.07, exponent 1 (`feeSchedule` on Gamma), so the fee is about 3.5% of the stake at 50¢ and
-about 1% at 85¢. Our formula matches the SDK exactly, and matches a real position's
-`entry_fees_usdc` from the Data API to within $0.0002. Every cost basis, P&L, signal score,
-break-even rate and AI edge is **after fees**. Break-even win rate = p + 0.07·p·(1−p).
+The simulator charges `shares × rate × (p × (1 − p))^exponent` on each taker fill.
+The rate and exponent come from the market's Gamma fee schedule. The legacy 0.07 rate is
+a fallback when metadata is absent. At a 50¢ entry, a 0.05 rate with exponent 1 costs
+1.25¢ per share. Holding that entry to settlement requires a 51.25% hit rate to break even.
+Early exits also incur a sell fee. See the [published fee schedule](https://docs.polymarket.com/trading/fees).
 
 ## Risk engine (`app/risk/engine.py`)
 

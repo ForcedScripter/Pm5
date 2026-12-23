@@ -233,3 +233,42 @@ async def test_portfolio_api(client, auth):
     assert (await client.get("/api/wallet/balance", headers=auth)).status_code == 409
     r = (await client.get("/api/live-trading/readiness", headers=auth)).json()
     assert r["paper"]["trades"] == 1                    # live gate now reads the real paper record
+
+
+async def test_general_manager_never_retries_a_scalper_signal():
+    md, hub, uid, mid, sid, tok = await setup()
+    async with SessionLocal() as db:
+        await db.execute(update(Signal).where(Signal.id == sid).values(strategy_key="odds_scalper"))
+        await db.commit()
+    await OrderManager(md, hub).tick()
+    assert not await rows(Order)
+
+
+async def test_manager_refuses_to_chase_an_ask_beyond_the_signal_limit():
+    md, hub, uid, mid, sid, tok = await setup(ask=.50)
+    set_book(md, tok, .60)
+    await OrderManager(md, hub).tick()
+    assert not await rows(Order)
+    assert (await rows(RiskEvent))[0].rule == "invalid_price"
+    async with SessionLocal() as db:
+        await db.execute(delete(ExecutionLog).where(ExecutionLog.signal_id == sid))
+        await db.commit()
+
+
+async def test_scalper_settlement_scores_actual_pnl(client, auth):
+    md, hub, uid, mid, sid, tok = await setup(ask=.50)
+    mgr = OrderManager(md, hub)
+    await mgr.tick()
+    async with SessionLocal() as db:
+        await db.execute(update(Signal).where(Signal.id == sid).values(strategy_key="odds_scalper"))
+        await db.execute(update(Position).where(Position.signal_id == sid).values(strategy_key="odds_scalper"))
+        await db.execute(update(Market).where(Market.id == mid).values(closed=True, winner="DOWN"))
+        await db.commit()
+    await mgr.tick()
+    trade, = await rows(Trade)
+    signal, = await rows(Signal)
+    assert signal.won is False
+    assert float(signal.pnl_per_dollar) == pytest.approx(float(trade.pnl) / 5)
+    stats = (await client.get("/api/signals/stats", headers=auth)).json()
+    row = next(r for r in stats if r["strategy"] == "odds_scalper")
+    assert row["resolved"] == 1 and row["hit_rate"] == 0 and row["breakeven_hit_rate"] is None

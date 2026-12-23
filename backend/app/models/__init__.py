@@ -171,6 +171,10 @@ class MarketSnapshot(Base):
     down_ask: Mapped[Decimal | None] = mapped_column(PRICE)
     up_depth: Mapped[Decimal | None] = mapped_column(MONEY)    # $ within 5c of best ask
     down_depth: Mapped[Decimal | None] = mapped_column(MONEY)
+    up_top_usd: Mapped[Decimal | None] = mapped_column(MONEY)
+    down_top_usd: Mapped[Decimal | None] = mapped_column(MONEY)
+    up_bid_shares: Mapped[Decimal | None] = mapped_column(MONEY)
+    down_bid_shares: Mapped[Decimal | None] = mapped_column(MONEY)
     __table_args__ = (Index("ix_snap_market_ts", "market_id", "ts"),)
 
 
@@ -190,7 +194,7 @@ class PriceHistory(Base):
 class Signal(TimestampMixin, Base):
     """Every accepted signal and every near miss (trigger fired but a gate blocked it), with the
     exact inputs seen at decision time. `outcome`/`pnl_per_dollar` are filled once the market settles:
-    pnl_per_dollar = (1 - token_price)/token_price if the side won, else -1 (before fees)."""
+    pnl_per_dollar includes taker fees. Scalps use realized exits and can resolve before the market."""
     __tablename__ = "signals"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))

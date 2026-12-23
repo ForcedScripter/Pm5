@@ -33,10 +33,16 @@ class OrderBook:
         self.updated = 0.0
         self.last_trade: float | None = None
         self.synced = False
+        self.reported_top: tuple[float | None, float | None] | None = None
+        self.snapshot_drift = 0
 
     def snapshot(self, bids: list[dict], asks: list[dict]) -> None:
-        self.bids = {float(x["price"]): float(x["size"]) for x in bids if float(x["size"]) > 0}
-        self.asks = {float(x["price"]): float(x["size"]) for x in asks if float(x["size"]) > 0}
+        new_bids = {float(x["price"]): float(x["size"]) for x in bids if float(x["size"]) > 0}
+        new_asks = {float(x["price"]): float(x["size"]) for x in asks if float(x["size"]) > 0}
+        if self.synced and (self.bids != new_bids or self.asks != new_asks):
+            self.snapshot_drift += 1
+        self.bids, self.asks = new_bids, new_asks
+        self.reported_top = None
         self.updated, self.synced = time.time(), True
 
     def change(self, side: str, price: float, size: float) -> None:
@@ -60,6 +66,12 @@ class OrderBook:
         b, a = self.best_bid, self.best_ask
         return b is not None and a is not None and b >= a
 
+    @property
+    def usable(self) -> bool:
+        return self.synced and not self.crossed and (
+            self.reported_top is None or self.reported_top == (self.best_bid, self.best_ask)
+        )
+
     def top(self, n: int = 10) -> dict:
         bids = sorted(self.bids.items(), reverse=True)[:n]
         asks = sorted(self.asks.items())[:n]
@@ -78,7 +90,7 @@ class OrderBook:
         return {"bid": b, "ask": a, "spread": round(a - b, 4) if a is not None and b is not None else None,
                 "ask_depth": round(self.depth_usd("ask"), 2), "bid_depth": round(self.depth_usd("bid"), 2),
                 "last_trade": self.last_trade, "age_s": round(time.time() - self.updated, 1) if self.updated else None,
-                "synced": self.synced}
+                "synced": self.usable, "snapshot_drift": self.snapshot_drift}
 
     def walk_asks(self, usd: float, limit: float) -> tuple[float, float] | None:
         """Simulate a marketable BUY of `usd` up to `limit`: -> (shares, cost) or None if not fully fillable."""
@@ -106,6 +118,11 @@ def apply_message(books: dict[str, OrderBook], msg: dict) -> set[str]:
             ob = books.get(ch.get("asset_id"))
             if ob is not None:
                 ob.change(ch["side"], float(ch["price"]), float(ch["size"]))
+                if ch.get("best_bid") is not None and ch.get("best_ask") is not None:
+                    bid, ask = float(ch["best_bid"]), float(ch["best_ask"])
+                    ob.reported_top = (bid if bid > 0 else None, ask if ask < 1 else None)
+                else:
+                    ob.reported_top = None
                 touched.add(ob.token_id)
     elif et == "last_trade_price" and msg.get("asset_id") in books:
         books[msg["asset_id"]].last_trade = float(msg["price"])
@@ -169,6 +186,9 @@ class BookService:
                         await self._consume(ws, assets, tokens)
                     finally:
                         pinger.cancel()
+                        for token in tokens:
+                            if token in self.books:
+                                self.books[token].synced = False
                         self._connected -= 1
                         self.health.connected = self._connected > 0
             except (asyncio.TimeoutError, websockets.WebSocketException, OSError) as e:
@@ -228,23 +248,26 @@ class BookService:
                 now = time.monotonic()
                 if now - last_check >= 1.0:
                     last_check = now
-                    crossed = [t for t in touched if (ob := self.books.get(t)) is not None and ob.crossed]
+                    invalid = [t for t in touched if (ob := self.books.get(t)) is not None and ob.synced and not ob.usable]
                     touched.clear()
-                    if crossed:
-                        asyncio.create_task(self._resync(crossed))   # off the hot path
+                    if invalid:
+                        asyncio.create_task(self._resync(invalid))   # off the hot path
         finally:
             watcher.cancel()
 
     async def _resync(self, tokens: list[str]) -> None:
-        """A crossed book means we missed an update: reload those books from REST."""
+        """Repair crossed books or disagreement with exchange best prices."""
         async with httpx.AsyncClient(timeout=10) as c:
-            for ob in [self.books[t] for t in tokens if t in self.books and self.books[t].crossed]:
+            for ob in [self.books[t] for t in tokens if t in self.books and not self.books[t].usable]:
+                version = ob.updated
                 with contextlib.suppress(httpx.HTTPError):
                     r = await c.get(f"{self.s.clob_host}/book", params={"token_id": ob.token_id})
                     r.raise_for_status()
+                    if ob.updated != version or not ob.synced or self.books.get(ob.token_id) is not ob:
+                        continue  # a delayed REST response cannot replace newer WebSocket state
                     d = r.json()
                     ob.snapshot(d.get("bids", []), d.get("asks", []))
-                    log.info("resynced crossed book %s…", ob.token_id[:10])
+                    log.info("resynced inconsistent book %s…", ob.token_id[:10])
 
     async def _sampler(self) -> None:
         """Persist book snapshots for backtests / AI: every 1s during a round's first 2 minutes (where the
@@ -262,11 +285,15 @@ class BookService:
                     up, dn = self.books.get(m.up_token), self.books.get(m.down_token)
                     if not up or not dn or not (up.synced and dn.synced):
                         continue
+                    if not up.usable or not dn.usable or now - min(up.updated, dn.updated) > 2.5:
+                        continue
                     last = self.hub.bars[a].last
                     rows.append(MarketSnapshot(
                         market_id=m.id, ts=dt.datetime.fromtimestamp(now, dt.UTC), secs_in=int(now - m.start),
                         spot=Decimal(str(last.close)) if last else None,
                         up_bid=_d(up.best_bid), up_ask=_d(up.best_ask), down_bid=_d(dn.best_bid), down_ask=_d(dn.best_ask),
+                        up_top_usd=_d(up.depth_usd(within=0)), down_top_usd=_d(dn.depth_usd(within=0)),
+                        up_bid_shares=_d(up.bids.get(up.best_bid, 0)), down_bid_shares=_d(dn.bids.get(dn.best_bid, 0)),
                         up_depth=Decimal(str(round(up.depth_usd(), 2))), down_depth=Decimal(str(round(dn.depth_usd(), 2)))))
                     if redis_pipe is not None:
                         for ob in (up, dn):

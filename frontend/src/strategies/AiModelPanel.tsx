@@ -26,9 +26,9 @@ export function AiModelPanel() {
         <span className="text-[11.5px] text-tx-low">{q.data ? `${q.data.settled_rounds} settled markets collected · ${q.data.predictions_logged} live predictions logged` : ""}</span>
       </div>
       <p className="text-[12.5px] leading-relaxed text-tx">
-        Trained on this server's own history: 1-second prices, 5-second order-book samples and settled winners, sampled 45–210s into each round using only data available at that moment.
-        Rounds are split by time: 60% train, 20% calibration, and the latest 20% held out as test. A model is <b>activated only if it predicts the held-out rounds better than the market's own prices</b>.
-        Otherwise it has no tradable edge and AI Strat places nothing.
+        Trained on this server's own history: 1-second prices, recorded order books and settled winners, sampled 45–210s into each round using only data available at that moment.
+        Rounds are split by time: 60% train, 20% calibration, and the latest 20% held out as test. Activation requires <b>better test log-loss than the market and positive simulated P&L after fees</b>.
+        This screening simulation uses the quoted ask. Check latency and depth in Backtest before judging performance.
       </p>
       {latest && m && (
         <div className="space-y-3">
@@ -45,8 +45,8 @@ export function AiModelPanel() {
               </div>
             ))}
           </div>
-          <p className={cn("text-[12px]", m.beats_market ? "text-up" : "text-warn")}>
-            {latest.version}: {m.beats_market ? "beat the market on held-out rounds, so it was activated." : "did not beat the market's prices on held-out rounds, so it was not activated."}
+          <p className={cn("text-[12px]", latest.active ? "text-up" : "text-warn")}>
+            {latest.version}: {latest.active ? "active model" : "inactive model"}
           </p>
           {Object.keys(m.coefficients).length > 0 && (
             <div className="flex flex-wrap gap-1.5 text-[11px]"><span className="font-num tracking-wider text-tx-low uppercase">Strongest inputs</span>
@@ -59,7 +59,7 @@ export function AiModelPanel() {
         <div className="w-64"><Segmented value={kind} onChange={setKind} options={[{ value: "logreg", label: "Logistic" }, { value: "gbm", label: "Gradient boost" }]} /></div>
         <Button variant="amber" loading={train.isPending} onClick={() => train.mutate()}>Train now</Button>
         {train.data && <span className={cn("text-[12px]", train.data.ok ? (train.data.activated ? "text-up" : "text-warn") : "text-tx-low")}>
-          {train.data.ok ? (train.data.activated ? `Trained ${train.data.version}: activated.` : `Trained ${train.data.version}: no edge over market, not activated.`) : train.data.reason}</span>}
+          {train.data.ok ? (train.data.activated ? `Trained ${train.data.version}: activated.` : `Trained ${train.data.version}: did not pass activation checks.`) : train.data.reason}</span>}
         {train.error && <span className="text-[12px] text-down">{train.error.message}</span>}
       </div>
       <p className="text-[11px] text-tx-dim">Retrains automatically every 6 hours on the latest 3 days.</p>

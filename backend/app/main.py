@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from app.backtesting import worker
 from app.api.backtests import router as backtests_router
 from app.api.engine import router as engine_router, ws_router as engine_ws
 from app.api.markets import router as markets_router, ws_router
@@ -40,6 +41,7 @@ async def lifespan(app: FastAPI):
     yield
     if md:
         await md.stop()
+    await worker.shutdown()
     await app.state.redis.aclose()
     await engine.dispose()
 

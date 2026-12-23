@@ -28,7 +28,7 @@ export function Scorecard({ strategy }: { strategy: StrategyKey }) {
       <div className="grid grid-cols-2 gap-2.5 md:grid-cols-5">
         {cell("Calls taken", s.accepted, undefined, `${s.resolved} settled`)}
         {cell("Hit rate", s.hit_rate == null ? "—" : `${(s.hit_rate * 100).toFixed(1)}%`, undefined, `${s.wins}W / ${s.resolved - s.wins}L`)}
-        {cell("Break-even", s.breakeven_hit_rate == null ? "—" : `${(s.breakeven_hit_rate * 100).toFixed(1)}%`, undefined, "= avg price paid")}
+        {cell("Break-even", s.breakeven_hit_rate == null ? "—" : `${(s.breakeven_hit_rate * 100).toFixed(1)}%`, undefined, strategy === "odds_scalper" ? "managed exits" : "mean ask + fee")}
         {cell("Edge", edge == null ? "—" : `${edge >= 0 ? "+" : "−"}${Math.abs(edge * 100).toFixed(1)} pts`, edge == null ? "" : edge >= 0 ? "text-up" : "text-down",
           s.resolved < 100 ? "too few to trust yet" : "hit rate − break-even")}
         {cell("P&L per $1", s.avg_pnl_per_dollar == null ? "—" : `${s.avg_pnl_per_dollar >= 0 ? "+" : "−"}$${Math.abs(s.avg_pnl_per_dollar).toFixed(3)}`,
@@ -44,7 +44,7 @@ export function Scorecard({ strategy }: { strategy: StrategyKey }) {
           ))}
         </div>
       )}
-      <p className="text-[11px] text-tx-dim">Paper results at the ask seen when the signal fired, $1 per call, before fees. A binary bought at p only breaks even if it wins p of the time.</p>
+      <p className="text-[11px] text-tx-dim">{strategy === "odds_scalper" ? "Realized results after entry and exit fees, per dollar bought." : "Signal estimates use $1 at the quoted ask, held to settlement after fees. With varying prices, use P&L to judge profitability."}</p>
     </div>
   );
 }

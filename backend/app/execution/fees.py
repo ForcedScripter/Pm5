@@ -2,8 +2,8 @@
 
     fee = shares × rate × (price × (1 − price)) ** exponent        (taker only; makers pay none)
 
-The 5-minute crypto markets publish `feeSchedule = {rate: 0.07, exponent: 1, takerOnly: true}`
-(verified on Gamma). At 50¢ that is 1.75¢ per share, i.e. 3.5% of the stake; at 85¢ about 1%.
+Rates change by market and date. Use each market's Gamma feeSchedule.
+The 0.07 default is a conservative legacy fallback for missing metadata.
 Our marketable FOK/FAK orders are always takers.
 """
 from __future__ import annotations

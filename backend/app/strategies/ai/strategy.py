@@ -34,8 +34,9 @@ def ai_strat(p: dict, view: MarketView, ctx: Context) -> list[Decision]:
         if ask is None or not 0 < ask < 1:
             continue
         # edge over the FEE-ADJUSTED break-even (Polymarket taker fee), not just the price
-        edge = prob - breakeven_hit_rate(ask)
-        ev = prob * net_pnl_per_dollar(ask, True) + (1 - prob) * net_pnl_per_dollar(ask, False)   # per $1, after fees
+        edge = prob - breakeven_hit_rate(ask, av.fee_rate, av.fee_exp)
+        ev = prob * net_pnl_per_dollar(ask, True, av.fee_rate, av.fee_exp) + (1 - prob) * net_pnl_per_dollar(
+            ask, False, av.fee_rate, av.fee_exp)
         pred = {"model_version": version, "p_up": p_up, "probability": prob, "edge": edge,
                 "expected_value": ev, "risk_class": risk_class(edge)}
         extra = [None if edge >= p["min_edge"] else

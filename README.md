@@ -9,6 +9,13 @@ encrypted, and the console is reachable only from that machine.
 > and the backtest on real order books is still too small to judge (see `docs/backtesting.md`).
 > Run it on paper for days before ever considering real money.
 
+## Replay audit
+
+[Read the paper-only benchmark and reproduce it](docs/replay-audit.md). The December 23 review
+found no stable profit across the tested periods. The offline runner needs no wallet, API keys,
+Postgres or running server. Existing installations should run the database migration before
+starting this revision. Docker Compose runs it automatically.
+
 ## Install (once)
 
 1. Install **Docker Desktop** (Windows/Mac) from https://www.docker.com/products/docker-desktop/ and start it.

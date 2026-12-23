@@ -67,7 +67,7 @@ class PaperExecutor:
     async def buy(self, token: str, usd: float, limit: float, fee_rate: float, fee_exp: float,
                   order_type: str = "FOK") -> ExecResult:
         ob = self.books.book(token)
-        if ob is None or not ob.synced:
+        if ob is None or not ob.usable:
             return ExecResult("rejected", error="no live book")
         fills, spent = [], 0.0
         for price, size in sorted(ob.asks.items()):
@@ -88,7 +88,7 @@ class PaperExecutor:
 
     async def sell(self, token: str, shares: float, limit: float, fee_rate: float, fee_exp: float) -> ExecResult:
         ob = self.books.book(token)
-        if ob is None or not ob.synced:
+        if ob is None or not ob.usable:
             return ExecResult("rejected", error="no live book")
         fills, left = [], shares
         for price, size in sorted(ob.bids.items(), reverse=True):

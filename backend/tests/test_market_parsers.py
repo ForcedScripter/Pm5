@@ -71,3 +71,13 @@ def test_gamma_parse_orders_tokens_and_reads_winner():
 def test_window_start():
     assert window_start(1793676300) == 1793676300
     assert window_start(1793676599.9) == 1793676300
+
+
+def test_exchange_top_disagreement_invalidates_quote_until_repaired():
+    ob = OrderBook("U")
+    ob.snapshot([{"price": ".4", "size": "10"}], [{"price": ".5", "size": "10"}])
+    apply_message({"U": ob}, {"event_type": "price_change", "price_changes": [
+        {"asset_id": "U", "price": ".4", "size": "8", "side": "BUY", "best_bid": ".45", "best_ask": ".5"}]})
+    assert not ob.usable and not ob.summary()["synced"]
+    ob.snapshot([{"price": ".45", "size": "4"}], [{"price": ".5", "size": "10"}])
+    assert ob.usable and ob.snapshot_drift == 1

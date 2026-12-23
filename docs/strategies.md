@@ -66,20 +66,17 @@ coins. The RSI confirmation (15s samples) is optional. The lead coin is BTC, or 
   - BTC's round move and 1h change
 - **Training data:** every settled round, sampled at 45, 60, …, 210s. Features come from stored 1s bars and use only data from at or before each sample second. Asks come from the latest book snapshot no more than 6s old. The label is the settled winner.
 - **Model:** a 60/20/20 split by round time (no round straddles two splits). Logistic regression or gradient boosting, with Platt calibration fitted on the middle 20%.
-- **Activation rule:** a model goes live only if its test log-loss beats the market's own prices on the held-out rounds. If it can't out-predict the crowd, it has no edge, and AI Strat stays silent.
-- **Live use:** a trade needs P ≥ `min_probability` (0.60) **and** P − ask ≥ `min_edge` (3¢). Every prediction is logged to `model_predictions` with its probability, EV per $1 and risk class.
+- **Activation rule:** a candidate replaces the active model only if its test log-loss beats the market and the held-out signal simulation earns positive net P&L. That screening simulation assumes fills at the ask. Run recorded replay separately to measure execution effects.
+- **Live use:** a trade needs P ≥ `min_probability` (0.60) **and** P − ask − fee per share ≥ `min_edge` (3¢). Every prediction is logged to `model_predictions` with its probability, EV per $1 and risk class.
 - **Retraining:** automatic every 6 hours, or on demand from Settings → AI Strat → Train now. It needs at least 60 settled rounds of history, about 5 hours of the backend running.
 - **No DCA [ref]:** the reference's own data showed averaged-down positions lost 20% per trade.
 
 ## Scoring (what "hit rate" means here)
 
-Each signal is scored against the settled winner at the ask seen when it fired, per $1, before fees:
-- a win pays (1 − price) / price
-- a loss pays −1
-
-**Break-even hit rate = the average price paid.** A 60% hit rate on 70¢ tokens loses money. The
-scorecard shows hit rate, break-even, edge and P&L per $1 side by side. It also shows how often
-each *skip* reason would have won, so you can see whether a gate protects you or costs you.
+Directional calls are scored at the signal ask with $1 notional and the market's entry fee.
+Scalps use realized profit per dollar bought, including sell fees when applicable.
+A single break-even hit rate can mislead when prices vary or trades exit early.
+Use net P&L, drawdown and the number of held-out trades to assess results.
 
 ## DCA planner (`engine/dca.py`, executed in Phase 6)
 

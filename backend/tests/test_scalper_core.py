@@ -97,3 +97,11 @@ def test_stop_loss_adverse_momentum_max_hold_and_thin_bids():
     assert "max hold" in exit_step(P, ex, Tick(1041, 0, None, 0.29, 0, 500))[1]
     ex = ex_tracker(0.29)
     assert "thinning" in exit_step(P, ex, Tick(1001, 0, None, 0.34, 0, 3))[1]
+
+
+def test_impossible_profit_target_and_crossed_quotes_never_arm():
+    assert breakeven_cents(.30, 5, 100, .07, 1) == float("inf")
+    tr = EntryTracker("UP")
+    assert entry_step(P, tr, tick(1, .31, .32)) is None and tr.first_qualified_t is None
+    ex = ex_tracker()
+    assert exit_step(P, ex, tick(10, .24, .25)) is None and ex.bids == []

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { Crosshair, History, Radar } from "lucide-react";
-import { useNow } from "@/components/layout/Shell";
+import { useNow } from "@/hooks/useNow";
 import { Badge, Empty, Panel, PanelHeader } from "@/components/ui/panel";
 import { ASSETS, ASSET_META, cn, fmtCents, fmtPct, fmtPrice, mmss, tone, windowStart, type Asset } from "@/lib/utils";
 import { Api } from "@/services/api";

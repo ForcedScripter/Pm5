@@ -1,3 +1,4 @@
+import { useNow } from "@/hooks/useNow";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
@@ -19,12 +20,6 @@ const NAV = [
   { to: "/logs", label: "Logs" },
   { to: "/signals", label: "Signals" },
 ];
-
-export function useNow(ms = 1000) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), ms); return () => clearInterval(t); }, [ms]);
-  return now;
-}
 
 function Ticker() {
   const spot = useMarket((s) => s.spot);

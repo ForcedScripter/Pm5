@@ -42,6 +42,10 @@ class BacktestIn(BaseModel):
         bad = [s for s in self.strategies if s not in CATALOG]
         if bad:
             raise ValueError(f"unknown strategies: {bad}")
+        if len(set(self.strategies)) != len(self.strategies):
+            raise ValueError("duplicate strategies")
+        if self.fidelity == "backfill" and "odds_scalper" in self.strategies:
+            raise ValueError("Odds Scalper requires recorded books")
         if not self.days and not (self.start and self.end):
             self.days = 1
         return self
@@ -151,7 +155,7 @@ async def analytics(mode: str = Query("paper", pattern="^(paper|live)$"), days: 
     us = await db.get(UserSettings, user.id)
     bank = float(us.paper_bankroll) if mode == "paper" else max(1.0, sum(float(t.cost) for t in rows[:20]))
     tr = [{"pnl": float(t.pnl), "cost": float(t.cost), "fees": float(t.fees), "opened_at": t.opened_at.timestamp(),
-           "closed_at": t.closed_at.timestamp(), "strategy": t.strategy_key, "asset": t.asset, "entry_price": float(t.entry_avg)}
+           "closed_at": t.closed_at.timestamp(), "strategy": t.strategy_key, "asset": t.asset, "entry_price": float(t.entry_avg), "result": t.result}
           for t in rows]
     return svc.clean({"mode": mode, "overall": M.compute(tr, bank), "by_strategy": M.breakdown(tr, "strategy", bank),
                       "by_asset": M.breakdown(tr, "asset", bank)})

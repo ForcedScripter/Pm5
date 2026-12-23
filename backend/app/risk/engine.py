@@ -67,6 +67,8 @@ def check(risk: dict, st: PortfolioState, oi: OrderIntent, *, now: float, emerge
     if not oi.book_synced or (oi.book_age_s is not None and oi.book_age_s > MAX_BOOK_AGE_S):
         return _block("stale_book", f"order book is {oi.book_age_s}s old / not synced", age_s=oi.book_age_s)
 
+    if oi.ask is not None and oi.bid is not None and oi.bid >= oi.ask:
+        return _block("crossed_book", "locked or crossed order book")
     if oi.purpose in ("stop", "take_profit"):
         if oi.bid is None:
             return _block("no_bid", "nothing to sell into")
@@ -75,6 +77,10 @@ def check(risk: dict, st: PortfolioState, oi: OrderIntent, *, now: float, emerge
     # ── risk-increasing orders ──
     if oi.ask is None:
         return _block("no_ask", "no ask to buy from")
+    if not 0 < oi.ask < 1 or not oi.ask <= oi.limit_price + 1e-9 or not 0 < oi.limit_price < 1:
+        return _block("invalid_price", "ask is invalid or exceeds the buy limit")
+    if not 0 < oi.amount_usd < float("inf"):
+        return _block("invalid_amount", "buy amount must be positive and finite")
     if oi.secs_left < risk["min_seconds_before_resolution"]:
         return _block("too_close_to_resolution", f"only {oi.secs_left:.0f}s before the round resolves "
                       f"(min {risk['min_seconds_before_resolution']}s)", secs_left=oi.secs_left)

@@ -71,7 +71,7 @@ class ScalperEngine:
 
     def _tick_for(self, token: str, now: float, secs_in: float) -> Tick:
         ob = self.md.books.book(token)
-        if ob is None or not ob.synced:
+        if ob is None or not ob.usable:
             return Tick(now, secs_in, None, None, 0, 0, stale=True)
         s = ob.summary()
         stale = s["age_s"] is not None and s["age_s"] > MAX_BOOK_AGE_S
@@ -100,7 +100,8 @@ class ScalperEngine:
                     if tr.done:
                         continue
                     pp = {**p, "fee_rate": m.fee_rate, "fee_exp": m.fee_exponent}
-                    out = entry_step(pp, tr, self._tick_for(m.token(side), now, secs_in))
+                    tick = self._tick_for(m.token(side), now, secs_in)
+                    out = entry_step(pp, tr, tick)
                     if not out:
                         continue
                     if out[0] == "enter":
@@ -109,7 +110,7 @@ class ScalperEngine:
                             other.done = True                  # one position per coin per round
                         if k not in self._busy:
                             self._busy.add(k)
-                            asyncio.create_task(self._enter(us, cfg, m, side, pp, out[1], k))
+                            asyncio.create_task(self._enter(us, cfg, m, side, pp, out[1], k, tick.ask))
                     elif out[1] not in QUIET_SKIPS:
                         await self._log(us.user_id, "info", "skip", f"[odds_scalper] {asset.upper()} {side}: skipped ({out[1]})")
 
@@ -119,10 +120,13 @@ class ScalperEngine:
             await db.commit()
 
     # ── entry ───────────────────────────────────────────────────────────
-    async def _enter(self, us, cfg, m, side, p, reason, k) -> None:
+    async def _enter(self, us, cfg, m, side, p, reason, k, signal_ask) -> None:
         try:
             async with SessionLocal() as db:
                 us = await db.get(UserSettings, us.user_id)
+                current = await db.get(StrategyConfiguration, cfg.id)
+                if not us.bot_running or us.emergency_stopped or not current or not current.enabled or not current.is_current:
+                    return
                 mode, ex = await self.orders.mode_and_executor(db, us)
                 dup = (await db.execute(select(Position.id).where(Position.user_id == us.user_id, Position.mode == mode,
                                                                   Position.market_id == m.id))).first()
@@ -134,7 +138,7 @@ class ScalperEngine:
                 ask = s.get("ask")
                 if ask is None:
                     return
-                limit = round(min(0.99, ask + p["slippage"]), 2)
+                limit = round(min(0.99, min(ask, signal_ask) + p["slippage"]), 2)
                 intent = OrderIntent("entry", str(m.id), side, p["stake_usd"], ask, s.get("bid"), limit, m.end - time.time(),
                                      book_synced=bool(s.get("synced")), book_age_s=s.get("age_s"), spread=s.get("spread"),
                                      ask_depth=float(s.get("ask_depth") or 0), fee_rate=m.fee_rate, fee_exponent=m.fee_exponent)
@@ -189,10 +193,18 @@ class ScalperEngine:
             token = self._tokens.get(pid)
             if pid in self._busy or token is None:
                 continue
+            if now >= (int(ex.entry_t) // 300 + 1) * 300:
+                self._forget(pid)
+                continue
             out = exit_step(self._pos_params.get(pid) or self._default_params(), ex, self._tick_for(token, now, secs_in))
             if out:
                 self._busy.add(pid)
                 asyncio.create_task(self._exit(pid, out[1]))
+
+    def _forget(self, pid):
+        self.exits.pop(pid, None)
+        self._tokens.pop(pid, None)
+        self._pos_params.pop(pid, None)
 
     def _default_params(self) -> dict:
         from app.strategies.catalog import defaults
@@ -200,7 +212,6 @@ class ScalperEngine:
 
     async def _reload_open(self) -> None:
         """Rebuild exit trackers for open scalper positions (e.g. after a restart)."""
-        self._loaded = True
         async with SessionLocal() as db:
             rows = (await db.execute(select(Position, StrategyConfiguration.params, Market.fee_rate, Market.fee_exponent)
                                      .join(StrategyConfiguration, StrategyConfiguration.id == Position.strategy_config_id)
@@ -212,15 +223,19 @@ class ScalperEngine:
                                                  float(pos.shares), float(pos.cost_basis), float(fr), float(fe))
             self._tokens[pos.id], self._pos_params[pos.id] = pos.token_id, params
 
+        self._loaded = True
+
     async def _exit(self, pid: uuid.UUID, why: str) -> None:
         try:
             async with SessionLocal() as db:
                 pos = await db.get(Position, pid)
-                if pos is None or pos.status != "open":
-                    self.exits.pop(pid, None)
+                if pos is None or pos.status != "open" or (pos.window_end and pos.window_end.timestamp() <= time.time()):
+                    self._forget(pid)
                     return
                 us = await db.get(UserSettings, pos.user_id)
                 mode, ex = await self.orders.mode_and_executor(db, us)
+                if mode != pos.mode or us.emergency_stopped:
+                    return
                 m = await db.get(Market, pos.market_id)
                 ob = self.md.books.book(pos.token_id)
                 s = ob.summary() if ob else {}
@@ -257,12 +272,7 @@ class ScalperEngine:
                                             f"{res.cost / res.shares * 100:.1f}¢: {why}"))
                 if float(pos.shares) <= 1e-6:                    # fully out (partial fills keep the rest open)
                     await self.orders._close(db, pos, "sold", exit_price=res.cost / res.shares)
-                    sig = await db.get(Signal, pos.signal_id) if pos.signal_id else None
-                    if sig:
-                        sig.won = float(pos.realized_pnl) > 0
-                        sig.pnl_per_dollar = D(float(pos.realized_pnl) / p["stake_usd"])     # actual scalp result per $1
-                        sig.resolved_at = dt.datetime.now(dt.UTC)
-                    self.exits.pop(pid, None)
+                    self._forget(pid)
                     self._tokens.pop(pid, None)
                     self._pos_params.pop(pid, None)
                     self.status["exits"] += 1

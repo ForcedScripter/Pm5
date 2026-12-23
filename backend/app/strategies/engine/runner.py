@@ -73,7 +73,8 @@ class StrategyRunner:
                 up, dn = Book.from_summary(ub.summary() if ub else None), Book.from_summary(db.summary() if db else None)
             frame_assets[a] = AssetView(a, last.close if last else None, features(buf, ws) if last else {},
                                         str(m.id) if m and m.start == ws else None, m.start if m else None, up, dn,
-                                        tuple(b.close for b in list(buf.bars)[-300:]))
+                                        tuple(b.close for b in list(buf.bars)[-300:]),
+                                        m.fee_rate if m else 0.07, m.fee_exponent if m else 1.0)
         return MarketView(now=now, window_start=ws, assets=frame_assets)
 
     async def _configs(self, db) -> dict:
