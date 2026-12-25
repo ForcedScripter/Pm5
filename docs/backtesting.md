@@ -14,11 +14,16 @@ Replay is an approximation. The [audit](replay-audit.md) lists the data, stress 
 | Tier | Where it comes from | Book data | How it's simulated |
 |---|---|---|---|
 | **Recorded** | Collected by this server while running (Phase 4) | Real books every second through 120s, then every 5s | Evaluated every snapshot. A fill needs a book within 5s after the latency, at ≤ signal ask + slippage, with stake ≤ resting depth (FOK) |
-| **Backfilled** | Public history: Binance 1s klines, Gamma markets + winners, CLOB `/prices-history` | **One price per minute**, no spread or depth | Ask/bid = price ± half the median spread seen live (≥ 0.5¢). Fill at the **signal-time** price + **1¢ adverse slippage**. Depth isn't enforced |
+| **Backfilled** | Public history: Binance 1s klines, Gamma markets + winners, Data API `/v2/prices-history` | **Up to one price per minute**, no spread or depth | Ask/bid = price ± half the median spread seen live (≥ 0.5¢). Fill at the **signal-time** price + **1¢ adverse slippage**. Depth isn't enforced |
 
 Settings → Backtest → **Backfill history** downloads up to 14 days. It's idempotent and resumes
 after interruptions. Every result is labelled with its mix of tiers, and backfilled results carry
 a warning.
+
+New backfills make a one-minute bucket available at its end and discard the last bucket,
+terminal updates and points outside the open window. Existing cached rows remain unchanged.
+A market with no usable buckets is counted as `no_prices`. The public series cannot
+establish executable liquidity. See [Data API v2](https://docs.polymarket.com/migrate/data-api-v1-to-v2).
 
 ## ⚠️ Finding: backfilled prices are biased (do not judge an edge on them)
 

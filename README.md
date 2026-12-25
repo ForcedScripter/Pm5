@@ -11,6 +11,9 @@ encrypted, and the console is reachable only from that machine.
 
 ## Replay audit
 
+[Weather and 15-minute SOL/XRP study](docs/other-markets.md). Forecast accuracy improved on a
+simple weather baseline, but the paper results did not support stable profits.
+
 [BTC and ETH study across 112 calendar days](docs/independent-study.md). The November winner
 lost in December. None of the three leading candidates held up across the comparison periods.
 The study runs offline after downloading the public data.

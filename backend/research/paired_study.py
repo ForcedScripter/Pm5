@@ -17,7 +17,7 @@ FIT_END = START + 15 * DAY
 TEST = START + 30 * DAY
 CLOCKS = (180, 240)
 SHARES = 10
-RATES = {"btc": .05, "eth": .01}
+RATES = {"btc": .05, "eth": .01, "sol": .01, "xrp": .01}
 RULES = ("favorite", "contrarian", "depth", "trend", "fair", "residual")
 SCENARIOS = {"archive": (10, 0), "normal": (10, 0), "stress": (20, .01)}
 EPS = 1e-9
@@ -30,6 +30,10 @@ def files(folder, prefix, earlier):
 def oracle(db, folder, asset, earlier=False):
     # Never infer the start from the winner. Use the last preceding bar as a proxy.
     src = files(folder, f"chainlink.{asset}_", earlier)
+    return oracle_from_files(db, src)
+
+
+def oracle_from_files(db, src):
     rows = db.execute("""
         with x as (
           select epoch(ts)::bigint t, price, twap_60s, event_lag_ms,
@@ -45,6 +49,14 @@ def oracle(db, folder, asset, earlier=False):
 
 def observations(db, folder, asset, records, counts, earlier=False):
     data = files(folder, f"polymarket.{asset}.5m_", earlier)
+    return read_books(db, data, asset, records, counts, EARLY if earlier else START,
+                      START if earlier else END, 300, CLOCKS)
+
+
+def read_books(db, data, asset, records, counts, start, end, duration, clocks):
+    if duration not in (300, 900):
+        raise ValueError("unsupported window")
+    ages = [age+offset for age in clocks for offset in (-10, 0, 10)]
     # ts is a bar START. The quote becomes available at ts + 10 seconds.
     rows = db.execute("""
         with ticks as (
@@ -55,18 +67,18 @@ def observations(db, folder, asset, records, counts, earlier=False):
                    and bid_price=bid_price_00 and ask_price=ask_price_00 and bid_price>0
                    and ask_price>bid_price and ask_price<1 and ask_size>0 and bid_size>0
                    and ask_size_00>0 and bid_size_00>0, false) as valid
-          from read_parquet(?) where market_end_ts=market_start_ts+interval 300 second
+          from read_parquet(?) where epoch(market_end_ts)-epoch(market_start_ts)=?
             and epoch(market_start_ts)>=? and epoch(market_start_ts)<?
-            and epoch(ts)-epoch(market_start_ts) in (170,180,190,230,240,250)
+            and epoch(ts)-epoch(market_start_ts) in (select unnest(?))
         )
         select u.ws, u.age, u.condition_id, u.winning_outcome, d.winning_outcome,
                u.valid and d.valid, u.a,u.b,u.depth,u.demand,d.a,d.b,d.depth,d.demand
         from ticks u join ticks d using(ws,age,condition_id)
         where u.outcome='Up' and d.outcome='Down' order by u.ws,u.age
-        """, [data, EARLY if earlier else START, START if earlier else END]).fetchall()
+        """, [data, duration, start, end, ages]).fetchall()
     books, labels = {}, {}
     for ws, age, cid, w1, w2, valid, ua, ub, us, ud, da, dbid, ds, dd in rows:
-        m = records.get(f"{asset}-updown-5m-{ws}")
+        m = records.get(f"{asset}-updown-{duration//60}m-{ws}")
         if not m or m[4] != cid or m[0] not in ("Up", "Down") or m[2] != 1 or m[3] > SHARES:
             counts["missing_metadata_rows"] += 1
             continue
@@ -91,7 +103,7 @@ def observations(db, folder, asset, records, counts, earlier=False):
     return books, labels
 
 
-def features(ws, age, pair, feed):
+def features(ws, age, pair, feed, duration=300):
     start, latest = feed.get(ws-10), feed.get(ws+age-20)
     if not start or not latest:
         return None
@@ -100,7 +112,7 @@ def features(ws, age, pair, feed):
         return None
     # Diffusion approximation to the variance of a future 60s average in ten-second units.
     # At 240s the last usable observation is still before the final averaging interval.
-    z = (latest[0] - start[1]) / (latest[2] * math.sqrt((300-age+20-40)/10))
+    z = (latest[0] - start[1]) / (latest[2] * math.sqrt((duration-age+20-40)/10))
     mid = (ua+ub+2-da-db)/4
     imbalance = (ud/ub-dd/db) / (ud/ub+dd/db)
     return (math.log(mid/(1-mid)), max(-5, min(z, 5)), imbalance)
@@ -135,10 +147,16 @@ def fill(book, future, slip):
     return price
 
 
-def trades(books, labels, feed, asset, age, earlier=False):
-    x = {ws: features(ws, age, books[ws, age], feed) for ws in labels if (ws, age) in books}
+def trades(books, labels, feed, asset, age, earlier=False, duration=300, fixed_rules=None):
+    x = {ws: features(ws, age, books[ws, age], feed, duration) for ws in labels if (ws, age) in books}
     x = {ws: vec for ws, vec in x.items() if vec is not None}
-    if earlier:
+    if fixed_rules is not None:
+        if not set(fixed_rules).issubset(set(RULES) - {"residual"}):
+            raise ValueError("fixed checks require a rule without a fitted model")
+        rules = fixed_rules
+        times = sorted(x)
+        predictions = [None] * len(times)
+    elif earlier:
         # Only the frozen non-ML candidates. Exclude Oct 3-6 BTC already used in the first audit.
         rules = ("favorite", "trend") if asset == "eth" else ("contrarian",)
         times = sorted(t for t in x if asset != "btc" or not START-29*DAY <= t < START-25*DAY)
@@ -146,7 +164,7 @@ def trades(books, labels, feed, asset, age, earlier=False):
     else:
         rules = RULES
         # Embargo five minutes after market close. No updates after fitting.
-        train = [ws for ws in x if ws+600 <= FIT_END]
+        train = [ws for ws in x if ws+duration+300 <= FIT_END]
         model = LogisticRegression(C=1, max_iter=500).fit([x[t] for t in train], [labels[t][0] for t in train])
         times = sorted(t for t in x if t >= FIT_END)
         predictions = model.predict_proba([x[t] for t in times])[:, 1]

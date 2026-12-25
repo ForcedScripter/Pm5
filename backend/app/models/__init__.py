@@ -363,7 +363,7 @@ class RiskEvent(Base):
 
 
 class TokenPriceHistory(Base):
-    """Backfilled Polymarket token prices (CLOB /prices-history, ~1 point per minute). Lower
+    """Backfilled Polymarket token prices (Data API v2, up to one point per minute). Lower
     fidelity than live book snapshots: a single price, no bid/ask/depth."""
     __tablename__ = "token_price_history"
     token_id: Mapped[str] = mapped_column(String(100), primary_key=True)

@@ -2,7 +2,7 @@
 
   • Binance 1s klines (data-api.binance.vision)        → price_history
   • Gamma /events?slug={asset}-updown-5m-{start}      → markets / market_tokens (+ settled winner)
-  • CLOB /prices-history?market={UP token}&fidelity=1 → token_price_history  (~1 point per minute)
+  • Data API /v2/prices-history (60-second buckets) → token_price_history  (~1 point per minute)
 
 Idempotent (ON CONFLICT DO NOTHING / upserts), polite (bounded concurrency, backoff on 429/5xx),
 and only takes rounds that ended ≥ 10 minutes ago (so Polymarket has settled them).
@@ -22,6 +22,7 @@ import httpx
 from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 
+from app.backtesting.token_history import token_minutes
 from app.core.config import get_settings
 from app.database.session import sessions
 from app.market_discovery.registry import WINDOW, parse_gamma_event, upsert_market
@@ -107,14 +108,13 @@ async def backfill_round(client, sem, asset: str, ws: int) -> str:
                 await db.execute(update(Market).where(Market.id == info.id, Market.winner.is_(None)).values(
                     closed=True, winner=f["winner"], resolved_at=dt.datetime.fromtimestamp(ws + WINDOW, dt.UTC)))
                 await db.commit()
-        hist = await _get(client, f"{s.clob_host}/prices-history",
-                          {"market": f["up_token"], "startTs": ws, "endTs": ws + WINDOW, "fidelity": 1})
-        pts = [{"token_id": f["up_token"], "ts": dt.datetime.fromtimestamp(int(p["t"]), dt.UTC), "price": Decimal(str(p["p"]))}
-               for p in (hist or {}).get("history", []) if ws <= int(p["t"]) <= ws + WINDOW]
+        pts = await token_minutes(_get, client, s.data_api_host, f["up_token"], ws, WINDOW)
         if pts:
             async with sessions()() as db:
                 await db.execute(insert(TokenPriceHistory).values(pts).on_conflict_do_nothing())
                 await db.commit()
+        if not pts:
+            return "no_prices"
         return "ok" if f["winner"] else "unsettled"
 
 
