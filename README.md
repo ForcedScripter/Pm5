@@ -97,6 +97,7 @@ Updating keeps your trades, settings and wallet (they live in Docker volumes and
 | `docs/strategies.md` | What each strategy does and its settings |
 | `docs/execution.md` | Orders, fees, risk limits, going live (checklist) |
 | `docs/backtesting.md` | Backtesting, data quality, and why backfilled data is biased |
+| [Cross-market backtests](docs/market-panel.md) | Inflation, labor, central banks, elections, weather and earnings |
 | `docs/architecture.md` | How it works inside |
 | `docs/api_documentation.md` | API reference |
 | `docs/reverse_engineering.md` | Notes on the reference app this was modelled on |
